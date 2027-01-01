@@ -1,0 +1,509 @@
+/// Crimson Orbit. An 8-second seamless audio-reactive loop on one 120 BPM clock.
+/// Combines InkWater pulses, FFT radial & linear spectra, orbital geometry, kinetic type,
+/// synthesized D-minor score (drums, sub bass, FM pluck, riser), and crimson_cinema AgX grade.
+/// Stage coordinates: 960 x 540 points (1920x1080 Retina2x @ 30fps).
+namespace bloodshot.crimson_orbit
+
+priv const CX: f32 = 480.0
+priv const CY: f32 = 258.0
+priv const LOOP_S: f32 = 8.0
+priv const LOOP_NS: u64 = 8_000_000_000
+priv const BPM: f64 = 120.0
+priv const FPS: u32 = 30u32
+priv const LOOP_FRAMES: u64 = 240u64
+
+priv const INK: ui.Color = ui.Color.srgb(10u8, 10u8, 12u8, 1.0)
+priv const PAPER: ui.Color = ui.Color.srgb(245u8, 239u8, 224u8, 1.0)
+priv const MUTED: ui.Color = ui.Color.srgb(152u8, 146u8, 138u8, 1.0)
+priv const HAIRLINE: ui.Color = ui.Color.srgb(74u8, 48u8, 52u8, 0.85)
+priv const CRIMSON: ui.Color = ui.Color.srgb(232u8, 42u8, 59u8, 1.0)
+priv const CRIMSON_SOFT: ui.Color = ui.Color.srgb(184u8, 32u8, 48u8, 0.65)
+priv const EMBER: ui.Color = ui.Color.srgb(255u8, 148u8, 92u8, 1.0)
+priv const WINE: ui.Color = ui.Color.srgb(96u8, 16u8, 26u8, 0.9)
+
+priv const PULSE_BOOST_DEF: f64 = 1.85
+priv const RING_SCALE_DEF: f64 = 1.0
+priv const SPEC_GAIN_DEF: f64 = 2.65
+priv const HALATION_DEF: f64 = 0.58
+
+@derive(Copy)
+priv struct Settings {
+    pulse_boost: f32
+    ring_scale: f32
+    spectrum_gain: f32
+    halation: f32
+}
+
+priv fn default_settings() -> Settings {
+    Settings {
+        pulse_boost: PULSE_BOOST_DEF.to_f32()
+        ring_scale: RING_SCALE_DEF.to_f32()
+        spectrum_gain: SPEC_GAIN_DEF.to_f32()
+        halation: HALATION_DEF.to_f32()
+    }
+}
+
+priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
+    let pulse_boost = params.float(bloodshot.FloatParam {
+        name: "pulse_boost", domain: .Look, initial: PULSE_BOOST_DEF, min: 0.4, max: 3.5
+        help: "InkWater crimson pulse warmth multiplier"
+    })?
+    let ring_scale = params.float(bloodshot.FloatParam {
+        name: "ring_scale", domain: .Look, initial: RING_SCALE_DEF, min: 0.72, max: 1.25
+        help: "Scale of the central orbital geometry"
+    })?
+    let spectrum_gain = params.float(bloodshot.FloatParam {
+        name: "spectrum_gain", domain: .Look, initial: SPEC_GAIN_DEF, min: 0.5, max: 4.5
+        help: "FFT audio-reactive radial spectrum excursion"
+    })?
+    let halation = params.float(bloodshot.FloatParam {
+        name: "halation", domain: .Look, initial: HALATION_DEF, min: 0.0, max: 1.0
+        help: "Red film-stock halation strength"
+    })?
+    Settings {
+        pulse_boost: pulse_boost.to_f32()
+        ring_scale: ring_scale.to_f32()
+        spectrum_gain: spectrum_gain.to_f32()
+        halation: halation.to_f32()
+    }
+}
+
+priv fn clock() -> bloodshot.BeatGrid { bloodshot.BeatGrid.new(BPM) }
+
+priv fn with_a(c: ui.Color, a: f32) -> ui.Color {
+    ui.Color { r: c.r, g: c.g, b: c.b, a: ui.clamp01(a) }
+}
+
+priv fn wrap_pos(x: f32, period: f32) -> f32 {
+    let r = x - period * std.f32.floor(x / period)
+    if r < 0.0 { r + period } else { r }
+}
+
+priv fn wrapped_pulse(x: f32, y: f32, fired_s: f32, now_s: f32, strength: f32) -> bloodshot.gpu.InkPulse {
+    let age = wrap_pos(now_s - fired_s, LOOP_S)
+    bloodshot.gpu.InkPulse.at(x, y, age, strength)
+}
+
+/// Smooth periodic beat pulse decaying from 1.0 at each beat boundary over ~0.35s.
+priv fn beat_kick(t_s: f32, beats_per_loop: f32) -> f32 {
+    let phase = wrap_pos(t_s * (beats_per_loop / LOOP_S), 1.0)
+    std.f32.exp(-phase * 6.5)
+}
+
+/// Bar drop envelope peaking sharply at t=0s and t=4s (seamless over 8s).
+priv fn bar_impact(t_s: f32) -> f32 {
+    let p = wrap_pos(t_s, 4.0)
+    std.f32.exp(-p * 3.8)
+}
+
+priv fn disc(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32, r: f32, ink: ui.Color) {
+    let rect = ui.Rect.new(x - r, y - r, 2.0 * r, 2.0 * r)
+    let _ = bloodshot.draw_panel(mut v, key, rect, bloodshot.PanelSpec { radius: r, fill: ink })
+}
+
+priv fn ring_panel(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32, r: f32, bw: f32, ink: ui.Color) {
+    let rect = ui.Rect.new(x - r, y - r, 2.0 * r, 2.0 * r)
+    let _ = bloodshot.draw_panel(mut v, key, rect, bloodshot.PanelSpec {
+        radius: r, fill: ui.Color.clear(), border: ink, border_w: bw
+    })
+}
+
+priv fn bracket(mut sk: bloodshot.Sketch, x: f32, y: f32, dx: f32, dy: f32, len: f32, st: ui.canvas.StrokeStyle) {
+    let p0 = ui.canvas.Pt.new(x, y)
+    sk.line(p0, ui.canvas.Pt.new(x + dx * len, y), st)
+    sk.line(p0, ui.canvas.Pt.new(x, y + dy * len), st)
+}
+
+priv fn sat_pos(t_s: f32, idx: u64, rx: f32, ry: f32, tilt: f32) -> (f32, f32) {
+    let cycles: f32 = if idx == 0 { 1.0 } else if idx == 1 { 2.0 } else { -1.0 }
+    let phase = (t_s / LOOP_S) * std.f32.TAU * cycles + idx.to_f32() * 2.0943951
+    let lx = std.f32.cos(phase) * rx
+    let ly = std.f32.sin(phase) * ry
+    let ct = std.f32.cos(tilt)
+    let st = std.f32.sin(tilt)
+    (CX + lx * ct - ly * st, CY + lx * st + ly * ct)
+}
+
+priv fn orbit_ring_points(t_s: f32, idx: u64, rx: f32, ry: f32, tilt: f32) -> [ui.canvas.Pt; 4] {
+    // 4-point helper unused; we sample orbital rings directly via Sketch.line segments.
+    let a = sat_pos(t_s, idx, rx, ry, tilt)
+    [
+        ui.canvas.Pt.new(a.0, a.1), ui.canvas.Pt.new(a.0, a.1)
+        ui.canvas.Pt.new(a.0, a.1), ui.canvas.Pt.new(a.0, a.1)
+    ]
+}
+
+priv fn draw_ellipse(mut sk: bloodshot.Sketch, rx: f32, ry: f32, tilt: f32, segs: u64, st: ui.canvas.StrokeStyle) {
+    let ct = std.f32.cos(tilt)
+    let st_a = std.f32.sin(tilt)
+    let prev = ui.canvas.Pt.new(CX + rx * ct, CY + rx * st_a)
+    for i in 1..(segs + 1) {
+        let ang = std.f32.TAU * i.to_f32() / segs.to_f32()
+        let lx = std.f32.cos(ang) * rx
+        let ly = std.f32.sin(ang) * ry
+        let cur = ui.canvas.Pt.new(CX + lx * ct - ly * st_a, CY + lx * st_a + ly * ct)
+        sk.line(prev, cur, st)
+        prev = cur
+    }
+}
+
+pub struct OrbitRig {
+    priv settings: Settings
+    priv spectrum: bloodshot.SpectrumTrack
+    priv title_w: f32
+    priv sub_w: f32
+    priv meta_right_w: f32
+    priv foot_right_w: f32
+}
+
+priv fn build_score() -> audio.Buffer {
+    let groove = audio.Groove.straight(BPM)
+    let grid = groove.grid
+    let key = audio.Key.d_minor()
+    let sc = audio.Score.new(groove, key, LOOP_NS)
+    sc.sidechain_pump_db(4.8)
+    sc.master_target(-15.5, -1.6)
+
+    let drums = audio.Rack.braun_kit().tight(0.72).punch(0.85)
+    let bass = audio.Rack.warm_analog_sub().warm(0.82).grit(0.28).punch(0.65)
+    let pluck = audio.Rack.glass_fm_pluck().bright(0.72).room(0.45).tight(0.55)
+    let riser = audio.Rack.tension_riser().bright(0.65).room(0.5)
+
+    // Four-on-the-floor pulse with crisp hats & rim/clap lift in bars 3-4.
+    sc.drums(drums, .Kick,      1u32, 4u32, "x...x...x...x...", "9...8...9...8...")
+    sc.drums(drums, .ClosedHat, 1u32, 4u32, "..x...x...x...x.", "5...6...5...6...")
+    sc.drums(drums, .Rim,       1u32, 2u32, "....x.......x...", "5.......6.......")
+    sc.drums(drums, .OpenHat,   2u32, 2u32, "..............x.", "6...............")
+    sc.drums(drums, .Clap,      3u32, 4u32, "....x.......x...", "7.......8.......")
+    sc.drums(drums, .OpenHat,   4u32, 4u32, "..............x.", "7...............")
+
+    // Sub bass harmonic progression: Dm -> Bb -> Gm -> A.
+    sc.bass(bass, 1u32, 1u32, "1...~...~...~...", "8...............", 2, 14.0)
+    sc.bass(bass, 2u32, 2u32, "6...~...~...5...", "8...........6...", 2, 18.0)
+    sc.bass(bass, 3u32, 3u32, "4...~...~...~...", "8...............", 2, 16.0)
+    sc.bass(bass, 4u32, 4u32, "5...~...5...~...", "8.......9.......", 2, 14.0)
+
+    // Glassy FM arpeggio driving the radial spectrum ring.
+    sc.pluck(pluck, 1u32, 2u32, "1.3.5.7.5.3.1.5.", "7.5.7.6.8.5.6.7.", 4)
+    sc.pluck(pluck, 3u32, 4u32, "4.6.8.6.5.3.5.7.", "8.6.8.7.7.6.8.9.", 4)
+
+    // Subtle tension riser building directly into the seamless beat-16/beat-0 wrap.
+    sc.riser_ns(riser, grid.bars_ns(3u32), LOOP_NS, -13.0)
+
+    sc.bounce_loop(audio.KitBank.empty(), audio.LoopSpec.bars(grid, 4u32, 1u32))
+}
+
+impl bloodshot.Painter for OrbitRig {
+    fn draw(r: OrbitRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t_s = bloodshot.secs(sample.t_ns)
+        let kick = beat_kick(t_s, 16.0)
+        let half_bar = beat_kick(t_s, 8.0)
+        let drop = bar_impact(t_s)
+        let rs = r.settings.ring_scale
+        let base_r = (112.0 + kick * 8.0 + drop * 10.0) * rs
+
+        let root_st = v.style(ui.Style {})
+        v.stack("root", ui.Box { style: root_st, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            // Cinematic crimson film stock grade with advancing per-loop grain seed.
+            let base_grade = bloodshot.gpu.CinemaGrade.crimson_cinema()
+            let grade = bloodshot.gpu.CinemaGrade {
+                halation_intensity: r.settings.halation
+                bloom_intensity: 0.24 + r.settings.halation * 0.22
+                vignette: 0.36
+                grain: 0.015
+                ..base_grade
+            }
+            stage.set_cinema_grade(grade.with_grain_frame(sample.frame, LOOP_FRAMES))
+
+        // 1. Live InkWater fluid backdrop with 6 cyclic beat pulses.
+            let s0 = sat_pos(t_s, 0, 232.0 * rs, 134.0 * rs, -0.22)
+            let s1 = sat_pos(t_s, 1, 208.0 * rs, 152.0 * rs, 0.36)
+            let s2 = sat_pos(t_s, 2, 260.0 * rs, 118.0 * rs, -0.44)
+
+            let water = bloodshot.gpu.InkWater.new()
+                .with_drop(CX, CY)
+                .boosted(1.45, r.settings.pulse_boost)
+                .looped(LOOP_S)
+                .stirred(0.25 + kick * 0.5 + drop * 0.25)
+                .with_pulse(0, wrapped_pulse(CX, CY, 0.0, t_s, 1.0))
+                .with_pulse(1, wrapped_pulse(CX, CY, 2.0, t_s, 0.78))
+                .with_pulse(2, wrapped_pulse(CX, CY, 4.0, t_s, 0.95))
+                .with_pulse(3, wrapped_pulse(CX, CY, 6.0, t_s, 0.8))
+                .with_pulse(4, wrapped_pulse(s0.0, s0.1, 1.0, t_s, 0.55))
+                .with_pulse(5, wrapped_pulse(s2.0, s2.1, 5.0, t_s, 0.6))
+            stage.ink_water(stage.canvas, water, t_s)
+
+            // 2. Smooth 64-segment tilted orbital ellipse tracks (dedicated Canvas, 192 strokes < 256).
+            let sk_ell = bloodshot.Sketch.new()
+            draw_ellipse(mut sk_ell, 232.0 * rs, 134.0 * rs, -0.22, 64, ui.canvas.StrokeStyle { width: 0.95, ink: with_a(CRIMSON, 0.44) })
+            draw_ellipse(mut sk_ell, 208.0 * rs, 152.0 * rs, 0.36, 64, ui.canvas.StrokeStyle { width: 0.9, ink: with_a(PAPER, 0.25) })
+            draw_ellipse(mut sk_ell, 260.0 * rs, 118.0 * rs, -0.44, 64, ui.canvas.StrokeStyle { width: 0.9, ink: with_a(EMBER, 0.34) })
+            v.canvas("ellipses", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ => let _ = bloodshot.paint_sketch(sk_ell, mut c) })
+
+            // 3. Central vector reticle, chords, ripples & FFT radial spectrum (Canvas 2, < 256 strokes).
+            let sk = bloodshot.Sketch.new()
+
+            // Corner editorial registration brackets.
+            let br_st = ui.canvas.StrokeStyle { width: 1.0, ink: with_a(PAPER, 0.36) }
+            bracket(mut sk, 34.0, 26.0, 1.0, 1.0, 14.0, br_st)
+            bracket(mut sk, 926.0, 26.0, -1.0, 1.0, 14.0, br_st)
+            bracket(mut sk, 34.0, 514.0, 1.0, -1.0, 14.0, br_st)
+            bracket(mut sk, 926.0, 514.0, -1.0, -1.0, 14.0, br_st)
+
+            // Delicate hairline crosshair spanning behind the core.
+            let cross_st = ui.canvas.StrokeStyle { width: 0.75, ink: with_a(HAIRLINE, 0.58) }
+            sk.line(ui.canvas.Pt.new(CX - 300.0 * rs, CY), ui.canvas.Pt.new(CX + 300.0 * rs, CY), cross_st)
+            sk.line(ui.canvas.Pt.new(CX, CY - 186.0 * rs), ui.canvas.Pt.new(CX, CY + 186.0 * rs), cross_st)
+
+            // Harmonic chord triangle linking the 3 orbiting nodes.
+            let p0 = ui.canvas.Pt.new(s0.0, s0.1)
+            let p1 = ui.canvas.Pt.new(s1.0, s1.1)
+            let p2 = ui.canvas.Pt.new(s2.0, s2.1)
+            let chord_st = ui.canvas.StrokeStyle { width: 1.15, ink: with_a(EMBER, 0.44 + kick * 0.28) }
+            sk.line(p0, p1, chord_st)
+            sk.line(p1, p2, chord_st)
+            sk.line(p2, p0, chord_st)
+
+            // Two concentric expanding beat ripples.
+            let rip_p0 = wrap_pos(t_s, 2.0) / 2.0
+            let rip_p1 = wrap_pos(t_s + 1.0, 2.0) / 2.0
+            sk.ripple(bloodshot.RippleSpec {
+                center_x: CX, center_y: CY
+                start_radius: 132.0 * rs, end_radius: 265.0 * rs
+                width: 1.6, color: with_a(CRIMSON, 0.76), progress: rip_p0
+            })
+            sk.ripple(bloodshot.RippleSpec {
+                center_x: CX, center_y: CY
+                start_radius: 122.0 * rs, end_radius: 235.0 * rs
+                width: 1.0, color: with_a(PAPER, 0.38), progress: rip_p1
+            })
+
+            // 64-band FFT audio-reactive radial spectrum radiating outward from the main ring.
+            let spec_r = 128.0 * rs + kick * 5.0 + drop * 6.0
+            sk.radial_spectrum(r.spectrum, sample.t_ns, spec_r, bloodshot.AudioPlot {
+                x: CX, y: CY
+                scale: 112.0 * r.settings.spectrum_gain
+                ink: with_a(CRIMSON, 0.96)
+                stroke: 2.6
+            })
+
+            // Subtle outer orbital calibration ticks (12 ticks).
+            let tick_st = ui.canvas.StrokeStyle { width: 1.0, ink: with_a(PAPER, 0.44) }
+            for k in 0..12 {
+                let ang = std.f32.TAU * k.to_f32() / 12.0 + (t_s / LOOP_S) * std.f32.TAU * 0.25
+                let dx = std.f32.sin(ang)
+                let dy = -std.f32.cos(ang)
+                let r_in = 120.0 * rs
+                let r_out = 120.0 * rs - if k % 3 == 0 { 11.0 } else { 6.0 }
+                sk.line(
+                    ui.canvas.Pt.new(CX + dx * r_in, CY + dy * r_in)
+                    ui.canvas.Pt.new(CX + dx * r_out, CY + dy * r_out)
+                    tick_st
+                )
+            }
+
+            // Inner glowing core circle arc with rotating progress sweep.
+            let sweep = (t_s / LOOP_S) * std.f32.TAU
+            sk.arc(
+                bloodshot.ArcSpec {
+                    center: ui.canvas.Pt.new(CX, CY)
+                    radius: 125.0 * rs
+                    start_rad: sweep - 1.5707963
+                    end_rad: sweep - 1.5707963 + std.f32.TAU * 0.72
+                }
+                ui.canvas.StrokeStyle { width: 1.6, ink: with_a(PAPER, 0.70) }
+            )
+
+            // Secondary harmonic bass halo ring.
+            sk.arc(
+                bloodshot.ArcSpec {
+                    center: ui.canvas.Pt.new(CX, CY)
+                    radius: 82.0 * rs + half_bar * 5.0
+                    start_rad: 0.0, end_rad: 6.2831855
+                }
+                ui.canvas.StrokeStyle { width: 1.0, ink: with_a(WINE, 0.90) }
+            )
+
+            v.canvas("orbit_field", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ => let _ = bloodshot.paint_sketch(sk, mut c) })
+
+            // 4. Lower audio telemetry spectrum strip (Canvas 3, 66 strokes).
+            let sk2 = bloodshot.Sketch.new()
+            sk2.line(ui.canvas.Pt.new(120.0, 468.0), ui.canvas.Pt.new(840.0, 468.0), ui.canvas.StrokeStyle { width: 0.75, ink: with_a(HAIRLINE, 0.85) })
+            sk2.spectrum(r.spectrum, sample.t_ns, 720.0, bloodshot.AudioPlot {
+                x: 120.0, y: 467.0
+                scale: 92.0 * r.settings.spectrum_gain
+                ink: with_a(EMBER, 0.92)
+                stroke: 2.6
+            })
+            v.canvas("spec_strip", ui.Size { w: 960.0, h: 540.0 }, { mut c, _ => let _ = bloodshot.paint_sketch(sk2, mut c) })
+
+            // 5. Sculpted core ring & glowing orbiting satellite discs (constant radii, opacity pulses smoothly).
+            ring_panel(mut v, "core_outer", CX, CY, 62.0 * rs, 1.0, with_a(PAPER, 0.22 + kick * 0.14))
+            disc(mut v, "core_halo", CX, CY, 24.0 * rs, with_a(CRIMSON, 0.16 + kick * 0.16 + drop * 0.12))
+            disc(mut v, "sat0_glow", s0.0, s0.1, 13.0, with_a(CRIMSON, 0.30 + kick * 0.24))
+            disc(mut v, "sat0", s0.0, s0.1, 4.5, PAPER)
+            disc(mut v, "sat1_glow", s1.0, s1.1, 11.0, with_a(EMBER, 0.26 + kick * 0.22))
+            disc(mut v, "sat1", s1.0, s1.1, 3.8, EMBER)
+            disc(mut v, "sat2_glow", s2.0, s2.1, 12.0, with_a(CRIMSON, 0.32 + kick * 0.24))
+            disc(mut v, "sat2", s2.0, s2.1, 4.2, PAPER)
+
+            // 6. Top 16-beat timeline step pips (exact sync with BeatGrid).
+            let active_beat = (sample.t_ns / 500_000_000u64) % 16u64
+            let pip_w: f32 = 16.0
+            let pip_gap: f32 = 4.0
+            let total_pip_w = 16.0 * pip_w + 15.0 * pip_gap
+            let pip_x0 = CX - total_pip_w * 0.5
+            for bi in 0..16 {
+                let is_now = bi == active_beat
+                let is_past = bi < active_beat
+                let fill = if is_now {
+                    CRIMSON
+                } else if is_past {
+                    with_a(PAPER, 0.55)
+                } else {
+                    with_a(HAIRLINE, 0.65)
+                }
+                let ph: f32 = if is_now { 4.0 } else if bi % 4 == 0 { 3.0 } else { 2.0 }
+                let px = pip_x0 + bi.to_f32() * (pip_w + pip_gap)
+                let _ = bloodshot.draw_panel(mut v, "pip$bi", ui.Rect.new(px, 34.0 - ph * 0.5, pip_w, ph), bloodshot.PanelSpec {
+                    radius: 1.0, fill
+                })
+            }
+
+            // 7. Editorial kinetic typography — high contrast bone paper over obsidian InkWater.
+            let title_style = bloodshot.TypeStyle.new(54.0, ui.FACE_SEMIBOLD, PAPER).tracking(0.18)
+            let sub_style = bloodshot.TypeStyle.new(11.0, ui.FACE_MEDIUM, with_a(PAPER, 0.86)).tracking(0.28)
+            let hud_l = bloodshot.TypeStyle.new(10.0, ui.FACE_MEDIUM, with_a(PAPER, 0.82)).tracking(0.16)
+            let hud_m = bloodshot.TypeStyle.new(10.0, ui.FACE_MEDIUM, with_a(MUTED, 0.94)).tracking(0.14)
+
+            // Center title lockup with soft crimson glow behind (fixed position = razor-sharp readability).
+            let title_bg_w = r.title_w + 48.0
+            let _ = bloodshot.draw_panel(mut v, "title_scrim", ui.Rect.new(CX - title_bg_w * 0.5, CY - 38.0, title_bg_w, 84.0), bloodshot.PanelSpec {
+                radius: 14.0, fill: with_a(INK, 0.58)
+            })
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform {
+                anchor_x: CX, anchor_y: CY, sx: 1.0, sy: 1.0
+            })
+            stage.type_line(mut v, "hero_title", "BLOODSHOT", bloodshot.StyledTextSpec {
+                x: CX - r.title_w * 0.5, y: CY - 36.0, style: title_style
+            })
+            stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow {
+                radius_px: 11.0, spread_px: 1.5, dx_px: 0.0, dy_px: 0.0, tint: with_a(CRIMSON, 0.52 + kick * 0.24)
+            }))
+            stage.layer_end(v)
+
+            // Subtitle beneath title.
+            stage.type_line(mut v, "hero_sub", "CODE-FIRST FILM STUDIO", bloodshot.StyledTextSpec {
+                x: CX - r.sub_w * 0.5, y: CY + 31.0, style: sub_style
+            })
+
+            // Corner HUD metadata.
+            stage.type_line(mut v, "hud_tl", "CRIMSON ORBIT", bloodshot.StyledTextSpec {
+                x: 56.0, y: 28.0, style: hud_l
+            })
+            stage.type_line(mut v, "hud_tr", "120 BPM · D MIN", bloodshot.StyledTextSpec {
+                x: 904.0 - r.meta_right_w, y: 28.0, style: hud_m
+            })
+            stage.type_line(mut v, "hud_bl", "BLOOD 0.0.30 · CODE-FIRST", bloodshot.StyledTextSpec {
+                x: 56.0, y: 492.0, style: hud_m
+            })
+            stage.type_line(mut v, "hud_br", "DETERMINISTIC FRAME", bloodshot.StyledTextSpec {
+                x: 904.0 - r.foot_right_w, y: 492.0, style: hud_m
+            })
+        }
+    }
+}
+
+priv fn build_scene(settings: Settings, wav_path: Option<str>) -> bloodshot.Scene<OrbitRig> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let g = clock()
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Ignition")
+    seq.seek(g.beat_ns(4))
+    let _ = seq.beat("Resonance")
+    seq.seek(g.beat_ns(8))
+    let _ = seq.beat("Convergence")
+    seq.seek(g.beat_ns(12))
+    let _ = seq.beat("Rise")
+    seq.seek(LOOP_NS)
+
+    let pcm = build_score()
+    let spectrum = bloodshot.spectrum_track(pcm, bloodshot.SpectrumSpec {
+        low_hz: 45.0, high_hz: 5500.0, points: 2048, bands: 64
+    })
+    let clips: Vec<bloodshot.AudioClip> = match wav_path {
+        .Some(wav) => {
+            bloodshot.write_wav_i16(wav, pcm)?
+            [bloodshot.AudioClip.single(wav)]
+        }
+        .None => []
+    }
+
+    let title_style = bloodshot.TypeStyle.new(54.0, ui.FACE_SEMIBOLD, PAPER).tracking(0.18)
+    let sub_style = bloodshot.TypeStyle.new(11.0, ui.FACE_MEDIUM, PAPER).tracking(0.28)
+    let hud_m = bloodshot.TypeStyle.new(10.0, ui.FACE_MEDIUM, MUTED).tracking(0.14)
+
+    bloodshot.Scene<OrbitRig> {
+        title: "Crimson Orbit"
+        duration_ns: LOOP_NS
+        tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec {
+            width_px: bloodshot.EvenPx(1920u32)
+            height_px: bloodshot.EvenPx(1080u32)
+            fps: bloodshot.Fps(FPS)
+            scale: bloodshot.BackingScale.Retina2x
+            theme: ui.tokens.Theme.Dark
+            shutter_samples: bloodshot.SubSamples(1u8)
+            shutter_deg: bloodshot.ShutterDeg(180u16)
+        }
+        rig: OrbitRig {
+            settings
+            spectrum
+            title_w: title_style.width("BLOODSHOT")
+            sub_w: sub_style.width("CODE-FIRST FILM STUDIO")
+            meta_right_w: hud_m.width("120 BPM · D MIN")
+            foot_right_w: hud_m.width("DETERMINISTIC FRAME")
+        }
+        auto_glide: true
+        audio: clips
+    }
+}
+
+pub fn crimson_orbit_scene() -> bloodshot.Scene<OrbitRig> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    build_scene(default_settings(), .Some("target/crimson_orbit.wav"))?
+}
+
+priv fn bind_controls(mut p: bloodshot.FilmParams) -> Result<Settings, bloodshot.Error> {
+    try { .Ok(controls(mut p)?) } catch { e => .Err(e) }
+}
+
+priv fn build_film_with(s: Settings, wav_path: Option<str>) -> Result<bloodshot.Scene<OrbitRig>, bloodshot.Error> {
+    try { .Ok(build_scene(s, wav_path)?) } catch { e => .Err(e) }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let s = controls(mut params)?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        if !opts.uses_audio() {
+            return bloodshot.run_scene_cli(build_scene(s, .None)?, opts)
+        }
+        let tmp_dir = std.sys.temp_dir()
+        let (pid, nonce) = std.sys.Fs.temp_seed("crimson-orbit")
+        let wav = std.path.join_in(std.path.host_flavor(), tmp_dir, "bloodshot-crimson-orbit-${pid}-${nonce}.wav")
+        defer { std.sys.Fs.remove(wav) ?? () }
+        bloodshot.run_scene_cli(build_scene(s, .Some(wav.clone()))?, opts)
+    } catch {
+        e => { std.sys.Stdio.eprintln("Crimson Orbit: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

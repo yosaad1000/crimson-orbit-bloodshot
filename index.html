@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="Crimson Orbit — an 8-second deterministic, audio-reactive film written in Blood using Anomaly's open-source Bloodshot film studio." />
+  <title>Crimson Orbit — Built with Bloodshot</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2308080a'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23e82a3b' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23e82a3b'/%3E%3C/svg%3E" />
+  <link rel="preload" as="image" href="media/default.jpg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a href="#top" class="brand" aria-label="Crimson Orbit home">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-word">CRIMSON ORBIT</span>
+        <span class="brand-sep" aria-hidden="true">/</span>
+        <span class="brand-sub">BLOODSHOT 0.1</span>
+      </a>
+      <nav class="nav" aria-label="Page sections">
+        <a href="#variants">Parameters</a>
+        <a href="#architecture">Inspect</a>
+        <a href="https://github.com/anomalyco/bloodshot" target="_blank" rel="noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero shell" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow">CODE-FIRST FILM STUDIO · BLOOD 0.0.30</p>
+        <h1 id="hero-title">One file.<br />One clock.<br /><span class="accent">240 deterministic frames.</span></h1>
+        <p class="lead">
+          <strong>Crimson Orbit</strong> is an 8-second, 120 BPM seamless loop compiled to a single native binary with
+          <a href="https://github.com/anomalyco/bloodshot" target="_blank" rel="noreferrer">Bloodshot</a>—Anomaly's open-source film studio written in Blood.
+          No timeline app, no diffusion model: every pixel, ripple, spectrum bar, and drum hit is pure code.
+        </p>
+
+        <div class="hero-actions">
+          <button type="button" class="btn btn-primary" id="sound-toggle" aria-pressed="false">
+            <span class="btn-icon" aria-hidden="true">♪</span>
+            <span id="sound-label">Enable Soundtrack</span>
+          </button>
+          <a class="btn btn-ghost" href="media/crimson_orbit.mp4" download="crimson_orbit.mp4">Download MP4</a>
+          <a class="btn btn-ghost" href="source/crimson_orbit.blood" download="crimson_orbit.blood">Download .blood</a>
+        </div>
+      </div>
+
+      <figure class="stage-card">
+        <div class="video-frame">
+          <video
+            id="hero-video"
+            src="media/crimson_orbit.mp4"
+            poster="media/default.jpg"
+            autoplay
+            loop
+            muted
+            playsinline
+            preload="auto"
+            aria-label="Crimson Orbit 8-second seamless audio-reactive animation rendered in Bloodshot"
+          ></video>
+          <button type="button" class="video-play-btn" id="play-toggle" aria-label="Pause video" aria-pressed="false">
+            <span id="play-icon" aria-hidden="true">❚❚</span>
+          </button>
+        </div>
+
+        <figcaption class="timeline-hud" aria-label="Live 16-beat timeline">
+          <div class="timeline-meta">
+            <span id="beat-readout">BEAT 01 / 16 · IGNITION</span>
+            <span id="time-readout">0.00s / 8.00s</span>
+          </div>
+          <div class="beat-strip" id="beat-strip" role="group" aria-label="Beat grid">
+            <button type="button" class="beat-pip" data-beat="0" aria-label="Jump to beat 1"></button>
+            <button type="button" class="beat-pip" data-beat="1" aria-label="Jump to beat 2"></button>
+            <button type="button" class="beat-pip" data-beat="2" aria-label="Jump to beat 3"></button>
+            <button type="button" class="beat-pip" data-beat="3" aria-label="Jump to beat 4"></button>
+            <button type="button" class="beat-pip" data-beat="4" aria-label="Jump to beat 5"></button>
+            <button type="button" class="beat-pip" data-beat="5" aria-label="Jump to beat 6"></button>
+            <button type="button" class="beat-pip" data-beat="6" aria-label="Jump to beat 7"></button>
+            <button type="button" class="beat-pip" data-beat="7" aria-label="Jump to beat 8"></button>
+            <button type="button" class="beat-pip" data-beat="8" aria-label="Jump to beat 9"></button>
+            <button type="button" class="beat-pip" data-beat="9" aria-label="Jump to beat 10"></button>
+            <button type="button" class="beat-pip" data-beat="10" aria-label="Jump to beat 11"></button>
+            <button type="button" class="beat-pip" data-beat="11" aria-label="Jump to beat 12"></button>
+            <button type="button" class="beat-pip" data-beat="12" aria-label="Jump to beat 13"></button>
+            <button type="button" class="beat-pip" data-beat="13" aria-label="Jump to beat 14"></button>
+            <button type="button" class="beat-pip" data-beat="14" aria-label="Jump to beat 15"></button>
+            <button type="button" class="beat-pip" data-beat="15" aria-label="Jump to beat 16"></button>
+          </div>
+          <p class="shortcuts">Space: Play/Pause · M: Mute/Unmute · Click any beat pip to seek</p>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="metrics shell" aria-label="Build and verification metrics">
+      <div class="metric">
+        <span class="metric-label">CPU Verifier</span>
+        <span class="metric-value">CLEAN</span>
+        <span class="metric-detail">0 findings · 240 frames in 320 ms</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Sound Engine</span>
+        <span class="metric-value">D Minor</span>
+        <span class="metric-detail">120 BPM · Braun kit + FM pluck + riser</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Render Mode</span>
+        <span class="metric-value">4× Parallel</span>
+        <span class="metric-detail">Stateless chunks concatenated seamlessly</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">Color Grade</span>
+        <span class="metric-value">AgX Stock</span>
+        <span class="metric-detail">crimson_cinema · halation + grain seed</span>
+      </div>
+    </section>
+
+    <section class="section shell" id="variants" aria-labelledby="variants-title">
+      <div class="section-head">
+        <p class="eyebrow">LIVE FILM PARAMS · ZERO RECOMPILE</p>
+        <h2 id="variants-title">One compiled binary, three looks.</h2>
+        <p class="section-sub">
+          Bloodshot exposes typed controls through <code>FilmParams</code>. Every still below was rendered at frame 45
+          from the exact same compiled binary using <code>--set</code> flags—no rebuild required.
+        </p>
+      </div>
+
+      <div class="tabs-wrap">
+        <div class="tablist" role="tablist" aria-label="Parameter look presets">
+          <button type="button" role="tab" id="tab-default" aria-selected="true" class="tab-btn">Default (Cinema)</button>
+          <button type="button" role="tab" id="tab-minimal" aria-selected="false" class="tab-btn">Minimal</button>
+          <button type="button" role="tab" id="tab-overdrive" aria-selected="false" class="tab-btn">Overdrive</button>
+        </div>
+
+        <div class="panel-grid">
+          <div role="tabpanel" id="panel-default" aria-labelledby="tab-default" class="variant-panel">
+            <div class="variant-inner">
+              <img src="media/default.jpg" alt="Frame 45 rendered with default Crimson Cinema parameters" width="960" height="540" />
+              <div class="variant-info">
+                <h3>Default · Crimson Cinema</h3>
+                <p>Balanced wine murk pulses, warm amber orbital chord, and crisp radial spectrum response tuned for 35mm-inspired halation.</p>
+                <pre class="cmd"><code>./target/crimson_orbit --layout-size --still f45.png --at f45</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-minimal" aria-labelledby="tab-minimal" class="variant-panel" hidden="until-found">
+            <div class="variant-inner">
+              <img src="media/minimal.jpg" alt="Frame 45 rendered with minimal restrained parameters" width="960" height="540" />
+              <div class="variant-info">
+                <h3>Minimal · Tight &amp; Quiet</h3>
+                <p>Pulled-back glow, tighter orbital ring geometry, and restrained spectrum excursion for editorial clarity.</p>
+                <pre class="cmd"><code>./target/crimson_orbit --layout-size --still f45.png --at f45 \
+  --set pulse_boost=0.5 --set ring_scale=0.82 \
+  --set halation=0.12 --set spectrum_gain=1.0</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-overdrive" aria-labelledby="tab-overdrive" class="variant-panel" hidden="until-found">
+            <div class="variant-inner">
+              <img src="media/overdrive.jpg" alt="Frame 45 rendered with high-energy overdrive parameters" width="960" height="540" />
+              <div class="variant-info">
+                <h3>Overdrive · Full Halation</h3>
+                <p>Expanded orbital field, saturated crimson InkWater pulse bloom, and high-gain FFT excursions peaking past the rings.</p>
+                <pre class="cmd"><code>./target/crimson_orbit --layout-size --still f45.png --at f45 \
+  --set pulse_boost=3.2 --set ring_scale=1.18 \
+  --set halation=0.92 --set spectrum_gain=3.8</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section shell" id="architecture" aria-labelledby="arch-title">
+      <div class="section-head">
+        <p class="eyebrow">HOW IT WORKS</p>
+        <h2 id="arch-title">Picture, sound, and QA in one source file.</h2>
+      </div>
+
+      <div class="tabs-wrap">
+        <div class="tablist" role="tablist" aria-label="Technical details">
+          <button type="button" role="tab" id="tab-score" aria-selected="true" class="tab-btn">Synthesized Score</button>
+          <button type="button" role="tab" id="tab-backdrop" aria-selected="false" class="tab-btn">InkWater &amp; Spectrum</button>
+          <button type="button" role="tab" id="tab-source" aria-selected="false" class="tab-btn">Full .blood Source</button>
+        </div>
+
+        <div class="panel-grid">
+          <div role="tabpanel" id="panel-score" aria-labelledby="tab-score" class="info-panel">
+            <div class="info-inner">
+              <p>
+                The soundtrack is synthesized purely in Blood using <code>audio.Score</code> with a straight 120 BPM groove in D minor,
+                sidechain pumping, and cyclic loop folding (<code>bounce_loop</code>) so reverb tails wrap seamlessly from bar 4 back into bar 1.
+              </p>
+              <div class="stem-grid">
+                <div class="stem">
+                  <strong>Drums · braun_kit</strong>
+                  <span>Four-on-the-floor kick, off-beat hats, rimshot &amp; clap lift in bars 3–4</span>
+                </div>
+                <div class="stem">
+                  <strong>Bass · warm_analog_sub</strong>
+                  <span>Dm → B♭ → Gm → A with subtle saturation and portamento glide</span>
+                </div>
+                <div class="stem">
+                  <strong>Arp · glass_fm_pluck</strong>
+                  <span>4-operator FM glassy sequence driving the 64-band FFT ring</span>
+                </div>
+                <div class="stem">
+                  <strong>Rise · tension_riser</strong>
+                  <span>Bar-4 sweep climbing directly into the seamless beat-16 wrap</span>
+                </div>
+              </div>
+              <pre class="code-box"><code id="snippet-score"></code></pre>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-backdrop" aria-labelledby="tab-backdrop" class="info-panel" hidden="until-found">
+            <div class="info-inner">
+              <p>
+                Every frame is a pure function of <code>sample.t_ns</code>. Six cyclic <code>InkPulse</code> waves ripple through the
+                <code>InkWater</code> backdrop shader while three <code>Sketch</code> canvases stay safely below Bloodshot's 256-stroke budget per canvas:
+                64-segment orbital ellipses, 64-band radial FFT ring, and lower linear spectrum telemetry.
+              </p>
+              <pre class="code-box"><code id="snippet-visual"></code></pre>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-source" aria-labelledby="tab-source" class="info-panel" hidden="until-found">
+            <div class="info-inner">
+              <div class="code-header">
+                <span>src/examples/flagship/crimson_orbit.blood</span>
+                <button type="button" class="btn btn-small" id="copy-source">Copy Code</button>
+              </div>
+              <pre class="code-box code-tall"><code id="full-source">Loading source…</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer shell">
+    <span>Built with <a href="https://github.com/anomalyco/bloodshot" target="_blank" rel="noreferrer">anomalyco/bloodshot</a> · Blood 0.0.30</span>
+    <span>MIT License · Deterministic Code-First Film</span>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
